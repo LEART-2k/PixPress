@@ -5,7 +5,8 @@ import core.protocols as proto
 from core.models import ConversionConfig, ConversionResult, ImageFormat
 from statuses import MISSING
 
-SUPPORTED_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"})
+SUPPORTED_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp",
+                                  ".tiff"})
 DEFAULT_BACKGROUND_COLOR = (255, 255, 255)
 PNG_COMPRESSION_LEVEL = 6
 
@@ -26,4 +27,86 @@ class PillowImageProcessor(proto.ImageProcessor):
         original_size = source_path.stat().st_size
         output_path = self._build_output_path(source_path, output_dir, config, index)
 
-...
+        with Image.open(source_path) as raw_image:
+            exif_bytes = raw_image.info.get("exif")
+            image = self._prepare_orientation(raw_image)
+            image = self._resize_if_needed(image, config)
+            image = self._normalize_mode(image, config.target_format)
+            self._save_image(image, output_path, config, exif_bytes)
+
+        converted_size = output_path.stat().st_size
+        return ConversionResult(source_path, output_path, original_size, converted_size)
+
+    @staticmethod
+    def _prepare_orientation(image: Image.Image) -> Image.Image:
+        transposed = ImageOps.exif_transpose(image)
+        return transposed if transposed is not None else image.copy()
+
+    @staticmethod
+    def _resize_if_needed(image: Image.Image, config: ConversionConfig) -> Image.Image:
+        if config.max_width is MISSING:
+            return image
+
+        max_width = int(config.max_width)
+        width, height = image.size
+        if width <= max_width:
+            return image
+
+        ratio = max_width / width
+        new_height = max(1, round(height * ratio))
+        return image.resize((max_width, new_height), Image.Resampling.LANCZOS)
+
+    def _normalize_mode(self, image: Image.Image, target_format: ImageFormat) -> Image.Image:
+        if target_format is ImageFormat.JPEG:
+            if image.mode in ("RGBA", "LA", "P"):
+                rgba_image = image.convert("RGBA")
+                background = Image.new("RGBA", rgba_image.size, (*self._background_color, 255))
+                composited = Image.alpha_composite(background, rgba_image)
+                return composited.convert("RGB")
+            if image.mode != "RGB":
+                return image.convert("RGB")
+            return image
+
+        if image.mode == "P":
+            return image.convert("RGBA")
+
+        return image
+
+    @staticmethod
+    def _build_output_path(source_path: Path,
+                           output_dir: Path,
+                           config: ConversionConfig,
+                           index: int) -> Path:
+        if config.rename_pattern is MISSING:
+            stem = source_path.stem
+        else:
+            pattern = str(config.rename_pattern).strip()
+            formatted_num = f"{index:03d}"
+            if "{num}" in pattern:
+                stem = pattern.replace("{num}", formatted_num)
+            else:
+                stem = f"{pattern}_{formatted_num}" if pattern else formatted_num
+
+        return output_dir / f"{stem}{config.target_format.extension}"
+
+    @staticmethod
+    def _save_image(image: Image.Image,
+                    output_path: Path,
+                    config: ConversionConfig,
+                    exif_bytes: bytes | None) -> None:
+        save_kwargs: dict[str, object] = {}
+
+        if not config.strip_exif and exif_bytes is not None:
+            save_kwargs["exif"] = exif_bytes
+
+        if config.target_format is ImageFormat.WEBP:
+            save_kwargs["quality"] = config.quality
+            save_kwargs["method"] = 4
+        elif config.target_format is ImageFormat.JPEG:
+            save_kwargs["quality"] = config.quality
+            save_kwargs["optimize"] = True
+        elif config.target_format is ImageFormat.PNG:
+            save_kwargs["optimize"] = True
+            save_kwargs["compress_level"] = PNG_COMPRESSION_LEVEL
+
+        image.save(output_path, format=config.target_format.value, **save_kwargs)
