@@ -10,7 +10,7 @@ APP_DIR_NAME = "PixPress"
 SETTINGS_FILENAME = "settings.json"
 WALLPAPERS_DIR_NAME = "wallpapers"
 DEFAULT_THEME_ID = "nordic"
-DEFAULT_WALLPAPER_DIM = 52
+DEFAULT_WALLPAPER_DIM = 22
 
 
 def get_app_data_dir() -> Path:
@@ -33,6 +33,7 @@ def get_bundled_root() -> Path:
 @frozen
 class AppSettings:
     _theme_id: str = DEFAULT_THEME_ID
+    _wallpaper_source: str | Status = MISSING
     _wallpaper_dim: int = DEFAULT_WALLPAPER_DIM
     _output_dir: Path | Status = MISSING
     _default_format: ImageFormat = ImageFormat.WEBP
@@ -45,6 +46,10 @@ class AppSettings:
     @property
     def theme_id(self) -> str:
         return self._theme_id
+
+    @property
+    def wallpaper_source(self) -> str | Status:
+        return self._wallpaper_source
 
     @property
     def wallpaper_dim(self) -> int:
@@ -84,7 +89,7 @@ class SettingsManager:
         self._app_dir = get_app_data_dir()
         self._settings_path = self._app_dir / SETTINGS_FILENAME
         self._wallpapers_dir = self._app_dir / WALLPAPERS_DIR_NAME
-        self._ensure_wallpapers_dir()
+        self._wallpapers_dir.mkdir(parents=True, exist_ok=True)
         self._current = self._load_from_disk()
 
     @property
@@ -98,8 +103,10 @@ class SettingsManager:
     def save(self, settings: AppSettings) -> None:
         self._current = settings
         raw_output = str(settings.output_dir) if isinstance(settings.output_dir, Path) else ""
+        raw_wallpaper = settings.wallpaper_source if isinstance(settings.wallpaper_source, str) else ""
         payload = {
             "theme_id": settings.theme_id,
+            "wallpaper_source": raw_wallpaper,
             "wallpaper_dim": settings.wallpaper_dim,
             "output_dir": raw_output,
             "default_format": settings.default_format.value,
@@ -114,22 +121,6 @@ class SettingsManager:
             encoding="utf-8",
         )
 
-    def _ensure_wallpapers_dir(self) -> None:
-        self._wallpapers_dir.mkdir(parents=True, exist_ok=True)
-        guide_file = self._wallpapers_dir / "README.txt"
-        if not guide_file.exists():
-            guide_file.write_text(
-                "Положите сюда свои фоновые изображения (.jpg, .png, .webp) с именами тем:\n"
-                "  nordic.jpg    — Nordic Frost\n"
-                "  cyberpunk.jpg — Cyberpunk 2077\n"
-                "  gta6.jpg      — Vice Sunset (GTA 6)\n"
-                "  furry.jpg     — Furry Cozy\n"
-                "  midnight.jpg  — Midnight Studio\n"
-                "  daylight.jpg  — Clean Daylight\n"
-                "  obsidian.jpg  — Obsidian Mint\n",
-                encoding="utf-8",
-            )
-
     def _load_from_disk(self) -> AppSettings:
         if not self._settings_path.exists():
             return AppSettings()
@@ -141,6 +132,9 @@ class SettingsManager:
 
         raw_output = str(data.get("output_dir", "")).strip()
         output_dir: Path | Status = Path(raw_output) if raw_output else MISSING
+
+        raw_wallpaper = str(data.get("wallpaper_source", "")).strip()
+        wallpaper_source: str | Status = raw_wallpaper if raw_wallpaper else MISSING
 
         raw_format = str(data.get("default_format", ImageFormat.WEBP.value))
         try:
@@ -156,6 +150,7 @@ class SettingsManager:
 
         return AppSettings(
             theme_id=str(data.get("theme_id", DEFAULT_THEME_ID)),
+            wallpaper_source=wallpaper_source,
             wallpaper_dim=wallpaper_dim,
             output_dir=output_dir,
             default_format=default_format,

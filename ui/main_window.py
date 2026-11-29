@@ -55,6 +55,7 @@ class MainWindow(QMainWindow):
         self._settings = settings_manager.current
 
         self._active_theme_id = self._settings.theme_id
+        self._active_wallpaper_source: str | Status = self._settings.wallpaper_source
         self._active_dim = self._settings.wallpaper_dim
         self._files: list[Path] = []
         self._output_dir: Path | Status = self._settings.output_dir
@@ -65,14 +66,21 @@ class MainWindow(QMainWindow):
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self._setup_ui()
         self._apply_settings_to_ui(self._settings)
-        self._apply_appearance(self._active_theme_id, self._active_dim)
+        self._apply_appearance(
+            self._active_theme_id,
+            self._active_wallpaper_source,
+            self._active_dim,
+        )
 
         QTimer.singleShot(120, self._ensure_initial_output_dir)
 
     def paintEvent(self, event: QPaintEvent | None) -> None:
         painter = QPainter(self)
         theme = self._theme_manager.get_theme(self._active_theme_id)
-        wallpaper = self._theme_manager.get_wallpaper(self._active_theme_id)
+        wallpaper = self._theme_manager.get_wallpaper(
+            self._active_theme_id,
+            self._active_wallpaper_source,
+        )
         paint_themed_background(self, painter, wallpaper, theme, self._active_dim)
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
@@ -294,6 +302,7 @@ class MainWindow(QMainWindow):
         self._output_label.setText(str(folder_path))
         updated = AppSettings(
             theme_id=self._settings.theme_id,
+            wallpaper_source=self._settings.wallpaper_source,
             wallpaper_dim=self._settings.wallpaper_dim,
             output_dir=folder_path,
             default_format=self._settings.default_format,
@@ -326,21 +335,26 @@ class MainWindow(QMainWindow):
             self._output_dir = settings.output_dir
             self._output_label.setText(str(settings.output_dir))
 
-    def _apply_appearance(self, theme_id: str, wallpaper_dim: int) -> None:
+    def _apply_appearance(self,
+                          theme_id: str,
+                          wallpaper_source: str | Status,
+                          wallpaper_dim: int) -> None:
         self._active_theme_id = theme_id
+        self._active_wallpaper_source = wallpaper_source
         self._active_dim = wallpaper_dim
         theme = self._theme_manager.get_theme(theme_id)
         self.setStyleSheet(self._theme_manager.build_stylesheet(theme))
         self.update()
 
         if isinstance(self._preview_dialog, PreviewDialog) and self._preview_dialog.isVisible():
-            self._preview_dialog.apply_appearance(theme_id, wallpaper_dim)
+            self._preview_dialog.apply_appearance(theme_id, wallpaper_source, wallpaper_dim)
 
     def _on_theme_selected(self) -> None:
         theme_id = str(self._theme_combo.currentData())
-        self._apply_appearance(theme_id, self._active_dim)
+        self._apply_appearance(theme_id, self._active_wallpaper_source, self._active_dim)
         updated = AppSettings(
             theme_id=theme_id,
+            wallpaper_source=self._settings.wallpaper_source,
             wallpaper_dim=self._settings.wallpaper_dim,
             output_dir=self._settings.output_dir,
             default_format=self._settings.default_format,
@@ -361,7 +375,7 @@ class MainWindow(QMainWindow):
 
     def _on_settings_saved(self, updated: AppSettings) -> None:
         self._apply_settings_to_ui(updated)
-        self._apply_appearance(updated.theme_id, updated.wallpaper_dim)
+        self._apply_appearance(updated.theme_id, updated.wallpaper_source, updated.wallpaper_dim)
         self._notify_preview_config_changed()
 
     def _on_open_about(self) -> None:
@@ -427,7 +441,11 @@ class MainWindow(QMainWindow):
             return
 
         if isinstance(self._preview_dialog, PreviewDialog):
-            self._preview_dialog.apply_appearance(self._active_theme_id, self._active_dim)
+            self._preview_dialog.apply_appearance(
+                self._active_theme_id,
+                self._active_wallpaper_source,
+                self._active_dim,
+            )
             self._preview_dialog.set_image(image_path, self._build_config())
             self._preview_dialog.show()
             self._preview_dialog.raise_()
@@ -440,6 +458,7 @@ class MainWindow(QMainWindow):
             processor=self._processor,
             theme_manager=self._theme_manager,
             theme_id=self._active_theme_id,
+            wallpaper_source=self._active_wallpaper_source,
             wallpaper_dim=self._active_dim,
         )
         dialog.config_changed.connect(self._on_preview_config_changed)

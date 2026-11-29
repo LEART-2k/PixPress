@@ -1,3 +1,4 @@
+import sys
 from io import BytesIO
 from pathlib import Path
 from PIL import Image
@@ -6,8 +7,10 @@ from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import QWidget
 from attrs import frozen
 from core.settings import DEFAULT_THEME_ID, get_bundled_root
+from statuses import MISSING, Status
 
 WALLPAPER_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+STOCK_PREFIX = "stock:"
 
 
 @frozen
@@ -99,16 +102,16 @@ THEMES: dict[str, ThemeSpec] = {
             (46, 62, 82), (76, 114, 140), (43, 54, 70),
             (32, 38, 48), (52, 74, 96), (38, 48, 62),
         ),
-        panel_bg="rgba(46, 52, 64, 208)",
-        input_bg="rgba(34, 39, 49, 225)",
-        border_color="rgba(136, 192, 208, 105)",
+        panel_bg="rgba(34, 40, 50, 132)",
+        input_bg="rgba(22, 26, 34, 138)",
+        border_color="rgba(136, 192, 208, 145)",
         text_color="#ECEFF4",
-        muted_text_color="#B8C4D4",
+        muted_text_color="#C8D4E4",
         accent_color="#88C0D0",
         accent_hover="#9FD2E0",
         accent_text="#1D232C",
-        button_bg="rgba(67, 76, 94, 215)",
-        button_hover="rgba(82, 94, 116, 235)",
+        button_bg="rgba(54, 62, 78, 175)",
+        button_hover="rgba(74, 86, 108, 215)",
         border_radius=8,
     ),
     "cyberpunk": ThemeSpec(
@@ -120,16 +123,16 @@ THEMES: dict[str, ThemeSpec] = {
             (46, 12, 68), (18, 22, 48), (0, 122, 148),
             (18, 8, 32), (96, 24, 78), (12, 38, 64),
         ),
-        panel_bg="rgba(22, 16, 40, 212)",
-        input_bg="rgba(14, 10, 28, 230)",
-        border_color="rgba(0, 240, 255, 130)",
+        panel_bg="rgba(18, 12, 34, 132)",
+        input_bg="rgba(12, 8, 24, 140)",
+        border_color="rgba(0, 240, 255, 165)",
         text_color="#F4F6FF",
-        muted_text_color="#A8B8D8",
+        muted_text_color="#B8C8E8",
         accent_color="#FCEE09",
         accent_hover="#FFF55A",
         accent_text="#120E1C",
-        button_bg="rgba(44, 28, 74, 220)",
-        button_hover="rgba(64, 40, 106, 240)",
+        button_bg="rgba(40, 24, 68, 180)",
+        button_hover="rgba(62, 38, 104, 220)",
         border_radius=3,
     ),
     "gta6": ThemeSpec(
@@ -141,16 +144,16 @@ THEMES: dict[str, ThemeSpec] = {
             (48, 18, 64), (142, 42, 104), (214, 92, 84),
             (28, 14, 44), (86, 28, 82), (126, 48, 88),
         ),
-        panel_bg="rgba(36, 18, 52, 208)",
-        input_bg="rgba(24, 12, 38, 225)",
-        border_color="rgba(255, 112, 166, 120)",
+        panel_bg="rgba(30, 14, 44, 132)",
+        input_bg="rgba(20, 10, 32, 138)",
+        border_color="rgba(255, 112, 166, 155)",
         text_color="#FFF3F8",
-        muted_text_color="#E2B8CE",
+        muted_text_color="#ECC4DA",
         accent_color="#FF5E9C",
         accent_hover="#FF82B2",
         accent_text="#1E0E2A",
-        button_bg="rgba(72, 34, 88, 218)",
-        button_hover="rgba(96, 46, 116, 238)",
+        button_bg="rgba(66, 30, 82, 180)",
+        button_hover="rgba(92, 42, 112, 220)",
         border_radius=10,
     ),
     "furry": ThemeSpec(
@@ -162,16 +165,16 @@ THEMES: dict[str, ThemeSpec] = {
             (38, 48, 38), (176, 98, 44), (62, 76, 52),
             (28, 36, 30), (112, 64, 34), (44, 54, 42),
         ),
-        panel_bg="rgba(38, 44, 38, 210)",
-        input_bg="rgba(28, 33, 28, 226)",
-        border_color="rgba(232, 146, 76, 120)",
+        panel_bg="rgba(28, 34, 28, 130)",
+        input_bg="rgba(20, 24, 20, 135)",
+        border_color="rgba(232, 146, 76, 160)",
         text_color="#FAF2E8",
-        muted_text_color="#D8C4AE",
+        muted_text_color="#E4D0BC",
         accent_color="#E6843E",
         accent_hover="#F29A58",
         accent_text="#211810",
-        button_bg="rgba(64, 72, 60, 218)",
-        button_hover="rgba(84, 92, 76, 238)",
+        button_bg="rgba(54, 62, 50, 180)",
+        button_hover="rgba(76, 86, 70, 220)",
         border_radius=12,
     ),
     "midnight": ThemeSpec(
@@ -183,16 +186,16 @@ THEMES: dict[str, ThemeSpec] = {
             (30, 32, 44), (66, 70, 118), (24, 26, 34),
             (18, 18, 24), (40, 44, 68), (22, 24, 30),
         ),
-        panel_bg="rgba(30, 31, 38, 214)",
-        input_bg="rgba(20, 21, 27, 230)",
-        border_color="rgba(129, 140, 248, 100)",
+        panel_bg="rgba(24, 25, 32, 134)",
+        input_bg="rgba(16, 17, 22, 140)",
+        border_color="rgba(129, 140, 248, 140)",
         text_color="#F4F4F6",
-        muted_text_color="#A6A8B8",
+        muted_text_color="#B8BACB",
         accent_color="#6366F1",
         accent_hover="#818CF8",
         accent_text="#FFFFFF",
-        button_bg="rgba(48, 50, 62, 220)",
-        button_hover="rgba(64, 67, 84, 240)",
+        button_bg="rgba(42, 44, 56, 180)",
+        button_hover="rgba(60, 63, 80, 220)",
         border_radius=8,
     ),
     "daylight": ThemeSpec(
@@ -204,16 +207,16 @@ THEMES: dict[str, ThemeSpec] = {
             (214, 228, 244), (182, 212, 238), (228, 234, 242),
             (234, 240, 248), (204, 224, 242), (224, 232, 242),
         ),
-        panel_bg="rgba(255, 255, 255, 218)",
-        input_bg="rgba(244, 247, 251, 235)",
-        border_color="rgba(2, 132, 199, 95)",
-        text_color="#18202C",
-        muted_text_color="#4B5A6E",
+        panel_bg="rgba(255, 255, 255, 162)",
+        input_bg="rgba(244, 247, 251, 175)",
+        border_color="rgba(2, 132, 199, 135)",
+        text_color="#141C26",
+        muted_text_color="#3A485C",
         accent_color="#0284C7",
         accent_hover="#0369A1",
         accent_text="#FFFFFF",
-        button_bg="rgba(232, 238, 246, 230)",
-        button_hover="rgba(214, 226, 238, 245)",
+        button_bg="rgba(232, 238, 246, 195)",
+        button_hover="rgba(214, 226, 238, 230)",
         border_radius=8,
     ),
     "obsidian": ThemeSpec(
@@ -225,16 +228,16 @@ THEMES: dict[str, ThemeSpec] = {
             (16, 24, 24), (24, 78, 62), (12, 18, 20),
             (10, 12, 14), (18, 44, 38), (12, 16, 18),
         ),
-        panel_bg="rgba(18, 22, 25, 218)",
-        input_bg="rgba(12, 15, 17, 235)",
-        border_color="rgba(16, 185, 129, 110)",
+        panel_bg="rgba(14, 18, 20, 136)",
+        input_bg="rgba(10, 13, 15, 142)",
+        border_color="rgba(16, 185, 129, 145)",
         text_color="#ECFDF5",
-        muted_text_color="#9CAFA8",
+        muted_text_color="#B2C8C0",
         accent_color="#10B981",
         accent_hover="#34D399",
         accent_text="#091A14",
-        button_bg="rgba(30, 38, 42, 225)",
-        button_hover="rgba(42, 54, 60, 242)",
+        button_bg="rgba(26, 34, 38, 185)",
+        button_hover="rgba(38, 50, 56, 225)",
         border_radius=6,
     ),
 }
@@ -244,7 +247,12 @@ class ThemeManager:
     def __init__(self, user_wallpapers_dir: Path) -> None:
         self._user_wallpapers_dir = user_wallpapers_dir
         self._bundled_wallpapers_dir = get_bundled_root() / "assets" / "themes"
-        self._pixmap_cache: dict[str, QPixmap] = {}
+        self._pixmap_cache: dict[tuple[str, str], QPixmap] = {}
+        self._ensure_bundled_dir()
+
+    @property
+    def bundled_wallpapers_dir(self) -> Path:
+        return self._bundled_wallpapers_dir
 
     def get_theme(self, theme_id: str) -> ThemeSpec:
         return THEMES.get(theme_id, THEMES[DEFAULT_THEME_ID])
@@ -252,30 +260,90 @@ class ThemeManager:
     def invalidate_cache(self) -> None:
         self._pixmap_cache.clear()
 
-    def get_wallpaper(self, theme_id: str) -> QPixmap:
+    def list_stock_wallpapers(self) -> list[tuple[str, str]]:
+        items: list[tuple[str, str]] = [
+            (f"{STOCK_PREFIX}{tid}", f"Стоковые: {spec.name}")
+            for tid, spec in THEMES.items()
+        ]
+        known_stems = set(THEMES.keys())
+
+        if self._bundled_wallpapers_dir.exists():
+            for file_path in sorted(self._bundled_wallpapers_dir.iterdir()):
+                if (
+                    file_path.is_file()
+                    and file_path.suffix.lower() in WALLPAPER_EXTENSIONS
+                    and file_path.stem not in known_stems
+                ):
+                    items.append((f"{STOCK_PREFIX}{file_path.stem}", f"Стоковые: {file_path.stem}"))
+                    known_stems.add(file_path.stem)
+
+        return items
+
+    def get_wallpaper(self, theme_id: str, wallpaper_source: str | Status = MISSING) -> QPixmap:
         theme = self.get_theme(theme_id)
-        cached = self._pixmap_cache.get(theme.theme_id)
+        source_key = wallpaper_source if isinstance(wallpaper_source, str) else "auto"
+        cache_key = (theme.theme_id, source_key)
+
+        cached = self._pixmap_cache.get(cache_key)
         if cached is not None and not cached.isNull():
             return cached
 
-        wallpaper = self._load_custom_wallpaper(theme.theme_id)
-        if wallpaper.isNull():
-            wallpaper = self._generate_gradient_wallpaper(theme)
-
-        self._pixmap_cache[theme.theme_id] = wallpaper
+        wallpaper = self._resolve_wallpaper_pixmap(theme, wallpaper_source)
+        self._pixmap_cache[cache_key] = wallpaper
         return wallpaper
 
-    def _load_custom_wallpaper(self, theme_id: str) -> QPixmap:
-        for base_dir in (self._user_wallpapers_dir, self._bundled_wallpapers_dir):
+    def _resolve_wallpaper_pixmap(self, theme: ThemeSpec, wallpaper_source: str | Status) -> QPixmap:
+        if isinstance(wallpaper_source, str):
+            if wallpaper_source.startswith(STOCK_PREFIX):
+                stem = wallpaper_source[len(STOCK_PREFIX):]
+                pixmap = self._load_named_wallpaper(stem)
+                if not pixmap.isNull():
+                    return pixmap
+                if stem in THEMES:
+                    return self._generate_gradient_wallpaper(THEMES[stem])
+            else:
+                custom_path = Path(wallpaper_source)
+                if custom_path.is_file():
+                    pixmap = QPixmap(str(custom_path))
+                    if not pixmap.isNull():
+                        return pixmap
+
+        default_pixmap = self._load_named_wallpaper(theme.theme_id)
+        if not default_pixmap.isNull():
+            return default_pixmap
+
+        return self._generate_gradient_wallpaper(theme)
+
+    def _load_named_wallpaper(self, stem: str) -> QPixmap:
+        for base_dir in (self._bundled_wallpapers_dir, self._user_wallpapers_dir):
             if not base_dir.exists():
                 continue
             for ext in WALLPAPER_EXTENSIONS:
-                candidate = base_dir / f"{theme_id}{ext}"
+                candidate = base_dir / f"{stem}{ext}"
                 if candidate.is_file():
                     pixmap = QPixmap(str(candidate))
                     if not pixmap.isNull():
                         return pixmap
         return QPixmap()
+
+    def _ensure_bundled_dir(self) -> None:
+        if getattr(sys, "frozen", False):
+            return
+        self._bundled_wallpapers_dir.mkdir(parents=True, exist_ok=True)
+        readme_path = self._bundled_wallpapers_dir / "README.txt"
+        if not readme_path.exists():
+            readme_path.write_text(
+                "Положите сюда стоковые обои (.jpg, .png, .webp) для вшивания в программу:\n"
+                "  nordic.jpg    — Nordic Frost\n"
+                "  cyberpunk.jpg — Cyberpunk 2077\n"
+                "  gta6.jpg      — Vice Sunset (GTA 6)\n"
+                "  furry.jpg     — Furry Cozy\n"
+                "  midnight.jpg  — Midnight Studio\n"
+                "  daylight.jpg  — Clean Daylight\n"
+                "  obsidian.jpg  — Obsidian Mint\n\n"
+                "Любые другие изображения в этой папке также появятся в списке выбора фона.\n",
+                encoding="utf-8",
+            )
 
     @staticmethod
     def _generate_gradient_wallpaper(theme: ThemeSpec) -> QPixmap:
@@ -291,6 +359,7 @@ class ThemeManager:
     @staticmethod
     def build_stylesheet(theme: ThemeSpec) -> str:
         r = theme.border_radius
+        popup_bg = "rgba(22, 25, 32, 242)" if theme.is_dark else "rgba(248, 250, 253, 245)"
         return f"""
         QWidget {{
             color: {theme.text_color};
@@ -332,7 +401,7 @@ class ThemeManager:
             subcontrol-position: top left;
             left: 12px;
             padding: 1px 8px;
-            background-color: {theme.input_bg};
+            background-color: {popup_bg};
             border: 1px solid {theme.border_color};
             border-radius: {max(3, r // 2)}px;
             color: {theme.accent_color};
@@ -368,7 +437,7 @@ class ThemeManager:
             width: 22px;
         }}
         QComboBox QAbstractItemView {{
-            background-color: {theme.input_bg};
+            background-color: {popup_bg};
             color: {theme.text_color};
             border: 1px solid {theme.border_color};
             selection-background-color: {theme.accent_color};

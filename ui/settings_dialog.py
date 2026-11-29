@@ -19,14 +19,15 @@ from PyQt6.QtWidgets import (
 )
 
 from core.models import DEFAULT_FILENAME_SUFFIX, DEFAULT_QUALITY, ImageFormat
+from core.processor import SUPPORTED_EXTENSIONS
 from core.settings import AppSettings, DEFAULT_THEME_ID, DEFAULT_WALLPAPER_DIM, SettingsManager
 from statuses import MISSING, Status
-from ui.themes import THEMES, ThemeManager, paint_themed_background
+from ui.themes import STOCK_PREFIX, THEMES, ThemeManager, paint_themed_background
 
 
 class SettingsDialog(QDialog):
     settings_saved = pyqtSignal(object)
-    live_appearance_changed = pyqtSignal(str, int)
+    live_appearance_changed = pyqtSignal(str, object, int)
 
     def __init__(self,
                  settings_manager: SettingsManager,
@@ -38,10 +39,11 @@ class SettingsDialog(QDialog):
         self._initial_settings = settings_manager.current
         self._selected_output_dir: Path | Status = self._initial_settings.output_dir
         self._preview_theme_id = self._initial_settings.theme_id
+        self._preview_wallpaper_source: str | Status = self._initial_settings.wallpaper_source
         self._preview_dim = self._initial_settings.wallpaper_dim
 
         self.setWindowTitle("Настройки — PixPress")
-        self.resize(540, 520)
+        self.resize(560, 560)
         self._setup_ui()
         self._load_values(self._initial_settings)
         self._apply_theme()
@@ -49,7 +51,10 @@ class SettingsDialog(QDialog):
     def paintEvent(self, event: QPaintEvent | None) -> None:
         painter = QPainter(self)
         theme = self._theme_manager.get_theme(self._preview_theme_id)
-        wallpaper = self._theme_manager.get_wallpaper(self._preview_theme_id)
+        wallpaper = self._theme_manager.get_wallpaper(
+            self._preview_theme_id,
+            self._preview_wallpaper_source,
+        )
         paint_themed_background(self, painter, wallpaper, theme, self._preview_dim)
 
     def _setup_ui(self) -> None:
@@ -64,6 +69,17 @@ class SettingsDialog(QDialog):
         self._theme_combo.currentIndexChanged.connect(self._on_appearance_edited)
         appearance_layout.addRow("Тема оформления:", self._theme_combo)
 
+        wallpaper_row = QHBoxLayout()
+        self._wallpaper_combo = QComboBox()
+        self._wallpaper_combo.currentIndexChanged.connect(self._on_appearance_edited)
+
+        custom_wp_btn = QPushButton("Свой файл...")
+        custom_wp_btn.clicked.connect(self._on_browse_custom_wallpaper)
+
+        wallpaper_row.addWidget(self._wallpaper_combo, stretch=1)
+        wallpaper_row.addWidget(custom_wp_btn)
+        appearance_layout.addRow("Фоновые обои:", wallpaper_row)
+
         dim_layout = QHBoxLayout()
         self._dim_slider = QSlider(Qt.Orientation.Horizontal)
         self._dim_slider.setRange(0, 90)
@@ -75,11 +91,11 @@ class SettingsDialog(QDialog):
         appearance_layout.addRow("Затемнение фона:", dim_layout)
 
         wallpaper_btns = QHBoxLayout()
-        open_wallpapers_btn = QPushButton("Открыть папку с обоями")
-        open_wallpapers_btn.clicked.connect(self._on_open_wallpapers_folder)
-        reload_wallpapers_btn = QPushButton("Обновить обои")
+        open_stock_btn = QPushButton("Папка стоковых обоев")
+        open_stock_btn.clicked.connect(self._on_open_stock_folder)
+        reload_wallpapers_btn = QPushButton("Обновить список")
         reload_wallpapers_btn.clicked.connect(self._on_reload_wallpapers)
-        wallpaper_btns.addWidget(open_wallpapers_btn)
+        wallpaper_btns.addWidget(open_stock_btn)
         wallpaper_btns.addWidget(reload_wallpapers_btn)
         appearance_layout.addRow(wallpaper_btns)
 
@@ -148,12 +164,36 @@ class SettingsDialog(QDialog):
         actions_layout.addWidget(save_btn)
         root_layout.addLayout(actions_layout)
 
+    def _populate_wallpaper_combo(self, selected_source: str | Status) -> None:
+        self._wallpaper_combo.blockSignals(True)
+        self._wallpaper_combo.clear()
+        self._wallpaper_combo.addItem("Авто (по выбранной теме)", MISSING)
+
+        for key, label in self._theme_manager.list_stock_wallpapers():
+            self._wallpaper_combo.addItem(label, key)
+
+        if isinstance(selected_source, str) and not selected_source.startswith(STOCK_PREFIX):
+            file_label = f"Файл: {Path(selected_source).name}"
+            self._wallpaper_combo.addItem(file_label, selected_source)
+
+        target_idx = 0
+        if isinstance(selected_source, str):
+            found = self._wallpaper_combo.findData(selected_source)
+            if found >= 0:
+                target_idx = found
+
+        self._wallpaper_combo.setCurrentIndex(target_idx)
+        self._wallpaper_combo.blockSignals(False)
+
     def _load_values(self, settings: AppSettings) -> None:
         theme_idx = self._theme_combo.findData(settings.theme_id)
         if theme_idx >= 0:
             self._theme_combo.blockSignals(True)
             self._theme_combo.setCurrentIndex(theme_idx)
             self._theme_combo.blockSignals(False)
+
+        self._preview_wallpaper_source = settings.wallpaper_source
+        self._populate_wallpaper_combo(settings.wallpaper_source)
 
         self._dim_slider.blockSignals(True)
         self._dim_slider.setValue(settings.wallpaper_dim)
@@ -183,18 +223,40 @@ class SettingsDialog(QDialog):
 
     def _on_appearance_edited(self) -> None:
         self._preview_theme_id = str(self._theme_combo.currentData())
+        self._preview_wallpaper_source = self._wallpaper_combo.currentData()
         self._preview_dim = self._dim_slider.value()
         self._dim_label.setText(f"{self._preview_dim}%")
         self._apply_theme()
-        self.live_appearance_changed.emit(self._preview_theme_id, self._preview_dim)
+        self.live_appearance_changed.emit(
+            self._preview_theme_id,
+            self._preview_wallpaper_source,
+            self._preview_dim,
+        )
 
-    def _on_open_wallpapers_folder(self) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._settings_manager.wallpapers_dir)))
+    def _on_browse_custom_wallpaper(self) -> None:
+        extensions_mask = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Выберите фоновое изображение",
+            str(Path.home()),
+            f"Изображения ({extensions_mask})",
+        )
+        if not file_path:
+            return
+
+        self._preview_wallpaper_source = file_path
+        self._populate_wallpaper_combo(file_path)
+        self._on_appearance_edited()
+
+    def _on_open_stock_folder(self) -> None:
+        stock_dir = self._theme_manager.bundled_wallpapers_dir
+        stock_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(stock_dir)))
 
     def _on_reload_wallpapers(self) -> None:
         self._theme_manager.invalidate_cache()
-        self.update()
-        self.live_appearance_changed.emit(self._preview_theme_id, self._preview_dim)
+        self._populate_wallpaper_combo(self._preview_wallpaper_source)
+        self._on_appearance_edited()
 
     def _on_browse_output_dir(self) -> None:
         start_dir = (
@@ -211,6 +273,7 @@ class SettingsDialog(QDialog):
     def _on_reset_defaults(self) -> None:
         defaults = AppSettings(
             theme_id=DEFAULT_THEME_ID,
+            wallpaper_source=MISSING,
             wallpaper_dim=DEFAULT_WALLPAPER_DIM,
             output_dir=self._selected_output_dir,
             default_format=ImageFormat.WEBP,
@@ -226,6 +289,7 @@ class SettingsDialog(QDialog):
     def _on_cancel(self) -> None:
         self.live_appearance_changed.emit(
             self._initial_settings.theme_id,
+            self._initial_settings.wallpaper_source,
             self._initial_settings.wallpaper_dim,
         )
         self.reject()
@@ -233,6 +297,7 @@ class SettingsDialog(QDialog):
     def _on_save(self) -> None:
         updated = AppSettings(
             theme_id=self._preview_theme_id,
+            wallpaper_source=self._preview_wallpaper_source,
             wallpaper_dim=self._preview_dim,
             output_dir=self._selected_output_dir,
             default_format=self._format_combo.currentData(),

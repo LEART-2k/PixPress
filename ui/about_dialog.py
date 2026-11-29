@@ -1,4 +1,4 @@
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices, QPainter, QPaintEvent
 from PyQt6.QtWidgets import (
     QDialog,
@@ -36,7 +36,10 @@ class AboutDialog(QDialog):
     def paintEvent(self, event: QPaintEvent | None) -> None:
         painter = QPainter(self)
         theme = self._theme_manager.get_theme(self._settings.theme_id)
-        wallpaper = self._theme_manager.get_wallpaper(self._settings.theme_id)
+        wallpaper = self._theme_manager.get_wallpaper(
+            self._settings.theme_id,
+            self._settings.wallpaper_source,
+        )
         paint_themed_background(self, painter, wallpaper, theme, self._settings.wallpaper_dim)
 
     def _setup_ui(self) -> None:
@@ -82,7 +85,6 @@ class AboutDialog(QDialog):
 
         close_btn = QPushButton("Закрыть")
         close_btn.setObjectName("primaryBtn")
-        close_btn.setAlignment(Qt.AlignmentFlag.AlignCenter) if hasattr(close_btn, "setAlignment") else None
         close_btn.clicked.connect(self.accept)
 
         buttons_row.addWidget(github_btn)

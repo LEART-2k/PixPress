@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 import core.protocols as proto
 from core.models import ConversionConfig, ImageFormat
+from statuses import Status
 from ui.split_preview import SplitImageWidget
 from ui.themes import ThemeManager, paint_themed_background
 
@@ -34,6 +35,7 @@ class PreviewDialog(QDialog):
                  processor: proto.ImageProcessor,
                  theme_manager: ThemeManager,
                  theme_id: str,
+                 wallpaper_source: str | Status,
                  wallpaper_dim: int,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -42,6 +44,7 @@ class PreviewDialog(QDialog):
         self._processor = processor
         self._theme_manager = theme_manager
         self._theme_id = theme_id
+        self._wallpaper_source: str | Status = wallpaper_source
         self._wallpaper_dim = wallpaper_dim
         self._is_syncing = False
 
@@ -54,18 +57,22 @@ class PreviewDialog(QDialog):
         self._render_timer.timeout.connect(self._render_preview)
 
         self._setup_ui()
-        self.apply_appearance(theme_id, wallpaper_dim)
+        self.apply_appearance(theme_id, wallpaper_source, wallpaper_dim)
         self._apply_config_to_controls(config)
         self._render_preview()
 
     def paintEvent(self, event: QPaintEvent | None) -> None:
         painter = QPainter(self)
         theme = self._theme_manager.get_theme(self._theme_id)
-        wallpaper = self._theme_manager.get_wallpaper(self._theme_id)
+        wallpaper = self._theme_manager.get_wallpaper(self._theme_id, self._wallpaper_source)
         paint_themed_background(self, painter, wallpaper, theme, self._wallpaper_dim)
 
-    def apply_appearance(self, theme_id: str, wallpaper_dim: int) -> None:
+    def apply_appearance(self,
+                         theme_id: str,
+                         wallpaper_source: str | Status,
+                         wallpaper_dim: int) -> None:
         self._theme_id = theme_id
+        self._wallpaper_source = wallpaper_source
         self._wallpaper_dim = wallpaper_dim
         theme = self._theme_manager.get_theme(theme_id)
         self.setStyleSheet(self._theme_manager.build_stylesheet(theme))
