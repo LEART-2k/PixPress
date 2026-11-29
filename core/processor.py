@@ -3,7 +3,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 from attrs import frozen
 import core.protocols as proto
-from core.models import ConversionConfig, ConversionResult, ImageFormat, PreviewResult
+from core.models import ConversionConfig, ConversionResult, DEFAULT_FILENAME_SUFFIX, ImageFormat, PreviewResult
 from statuses import MISSING
 
 SUPPORTED_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"})
@@ -116,7 +116,8 @@ class PillowImageProcessor(proto.ImageProcessor):
                            config: ConversionConfig,
                            index: int) -> Path:
         if config.rename_pattern is MISSING:
-            stem = source_path.stem
+            suffix = config.filename_suffix.strip()
+            stem = f"{source_path.stem}{suffix}" if suffix else source_path.stem
         else:
             pattern = str(config.rename_pattern).strip()
             formatted_num = f"{index:03d}"
@@ -125,7 +126,10 @@ class PillowImageProcessor(proto.ImageProcessor):
             else:
                 stem = f"{pattern}_{formatted_num}" if pattern else formatted_num
 
-        return output_dir / f"{stem}{config.target_format.extension}"
+        candidate = output_dir / f"{stem}{config.target_format.extension}"
+        if candidate.resolve() == source_path.resolve():
+            candidate = output_dir / f"{source_path.stem}{DEFAULT_FILENAME_SUFFIX}{config.target_format.extension}"
+        return candidate
 
     @staticmethod
     def _save_image(image: Image.Image,

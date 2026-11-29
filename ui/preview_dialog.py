@@ -1,23 +1,27 @@
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QPainter, QPaintEvent
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
     QSlider,
     QVBoxLayout,
+    QWidget,
 )
 
 import core.protocols as proto
 from core.models import ConversionConfig, ImageFormat
 from ui.split_preview import SplitImageWidget
+from ui.themes import ThemeManager, paint_themed_background
 
-PREVIEW_MIN_WIDTH = 820
-PREVIEW_MIN_HEIGHT = 600
+PREVIEW_MIN_WIDTH = 840
+PREVIEW_MIN_HEIGHT = 620
 DEBOUNCE_MS = 120
 
 
@@ -28,11 +32,17 @@ class PreviewDialog(QDialog):
                  image_path: Path,
                  config: ConversionConfig,
                  processor: proto.ImageProcessor,
-                 parent: QDialog | None = None) -> None:
+                 theme_manager: ThemeManager,
+                 theme_id: str,
+                 wallpaper_dim: int,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._image_path = image_path
         self._config = config
         self._processor = processor
+        self._theme_manager = theme_manager
+        self._theme_id = theme_id
+        self._wallpaper_dim = wallpaper_dim
         self._is_syncing = False
 
         self.setWindowTitle(f"Предпросмотр — {image_path.name}")
@@ -44,8 +54,22 @@ class PreviewDialog(QDialog):
         self._render_timer.timeout.connect(self._render_preview)
 
         self._setup_ui()
+        self.apply_appearance(theme_id, wallpaper_dim)
         self._apply_config_to_controls(config)
         self._render_preview()
+
+    def paintEvent(self, event: QPaintEvent | None) -> None:
+        painter = QPainter(self)
+        theme = self._theme_manager.get_theme(self._theme_id)
+        wallpaper = self._theme_manager.get_wallpaper(self._theme_id)
+        paint_themed_background(self, painter, wallpaper, theme, self._wallpaper_dim)
+
+    def apply_appearance(self, theme_id: str, wallpaper_dim: int) -> None:
+        self._theme_id = theme_id
+        self._wallpaper_dim = wallpaper_dim
+        theme = self._theme_manager.get_theme(theme_id)
+        self.setStyleSheet(self._theme_manager.build_stylesheet(theme))
+        self.update()
 
     def set_image(self, image_path: Path, config: ConversionConfig) -> None:
         self._image_path = image_path
@@ -65,9 +89,13 @@ class PreviewDialog(QDialog):
         self._split_widget = SplitImageWidget()
         layout.addWidget(self._split_widget, stretch=1)
 
+        bottom_card = QFrame()
+        bottom_card.setObjectName("glassCard")
+        bottom_layout = QVBoxLayout(bottom_card)
+
         self._stats_label = QLabel("Расчёт параметров...")
         self._stats_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self._stats_label)
+        bottom_layout.addWidget(self._stats_label)
 
         controls_layout = QHBoxLayout()
 
@@ -89,10 +117,12 @@ class PreviewDialog(QDialog):
         controls_layout.addWidget(self._quality_value_label)
 
         close_btn = QPushButton("Закрыть")
+        close_btn.setObjectName("primaryBtn")
         close_btn.clicked.connect(self.close)
         controls_layout.addWidget(close_btn)
 
-        layout.addLayout(controls_layout)
+        bottom_layout.addLayout(controls_layout)
+        layout.addWidget(bottom_card)
 
     def _apply_config_to_controls(self, config: ConversionConfig) -> None:
         self._is_syncing = True
@@ -119,6 +149,7 @@ class PreviewDialog(QDialog):
             max_width=self._config.max_width,
             strip_exif=self._config.strip_exif,
             rename_pattern=self._config.rename_pattern,
+            filename_suffix=self._config.filename_suffix,
         )
         self.config_changed.emit(self._config)
         self._render_timer.start()

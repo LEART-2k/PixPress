@@ -1,11 +1,10 @@
 from enum import Enum
 from pathlib import Path
-
 from attrs import frozen
-
 from statuses import Status, MISSING
 
 DEFAULT_QUALITY = 85
+DEFAULT_FILENAME_SUFFIX = "_pressed"
 
 
 class ImageFormat(Enum):
@@ -30,6 +29,7 @@ class ConversionConfig:
     _max_width: int | Status = MISSING
     _strip_exif: bool = True
     _rename_pattern: str | Status = MISSING
+    _filename_suffix: str = DEFAULT_FILENAME_SUFFIX
 
     @property
     def target_format(self) -> ImageFormat:
@@ -50,6 +50,10 @@ class ConversionConfig:
     @property
     def rename_pattern(self) -> str | Status:
         return self._rename_pattern
+
+    @property
+    def filename_suffix(self) -> str:
+        return self._filename_suffix
 
 
 @frozen

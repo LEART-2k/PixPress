@@ -1,12 +1,13 @@
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QCloseEvent
+from PyQt6.QtCore import Qt, QTimer, QUrl
+from PyQt6.QtGui import QCloseEvent, QDesktopServices, QPainter, QPaintEvent
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -23,33 +24,56 @@ from PyQt6.QtWidgets import (
 )
 
 import core.protocols as proto
-from core.models import ConversionConfig, ConversionResult, DEFAULT_QUALITY, ImageFormat
+from core.models import ConversionConfig, ConversionResult, ImageFormat
 from core.processor import SUPPORTED_EXTENSIONS
+from core.settings import AppSettings, SettingsManager
 from statuses import MISSING, Status
+from ui.about_dialog import AboutDialog
 from ui.drop_zone import DropListWidget
 from ui.preview_dialog import PreviewDialog
+from ui.settings_dialog import SettingsDialog
+from ui.themes import THEMES, ThemeManager, paint_themed_background
 from ui.worker import BatchConversionWorker
 
 APP_TITLE = "PixPress"
-WINDOW_WIDTH = 900
-WINDOW_HEIGHT = 580
+WINDOW_WIDTH = 960
+WINDOW_HEIGHT = 640
 MIN_QUALITY = 1
 MAX_QUALITY = 100
 DEFAULT_MAX_WIDTH = 1920
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, processor: proto.ImageProcessor) -> None:
+    def __init__(self,
+                 processor: proto.ImageProcessor,
+                 settings_manager: SettingsManager,
+                 theme_manager: ThemeManager) -> None:
         super().__init__()
         self._processor = processor
+        self._settings_manager = settings_manager
+        self._theme_manager = theme_manager
+        self._settings = settings_manager.current
+
+        self._active_theme_id = self._settings.theme_id
+        self._active_dim = self._settings.wallpaper_dim
         self._files: list[Path] = []
-        self._output_dir: Path | Status = MISSING
+        self._output_dir: Path | Status = self._settings.output_dir
         self._worker: BatchConversionWorker | Status = MISSING
         self._preview_dialog: PreviewDialog | Status = MISSING
 
         self.setWindowTitle(APP_TITLE)
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self._setup_ui()
+        self._apply_settings_to_ui(self._settings)
+        self._apply_appearance(self._active_theme_id, self._active_dim)
+
+        QTimer.singleShot(120, self._ensure_initial_output_dir)
+
+    def paintEvent(self, event: QPaintEvent | None) -> None:
+        painter = QPainter(self)
+        theme = self._theme_manager.get_theme(self._active_theme_id)
+        wallpaper = self._theme_manager.get_wallpaper(self._active_theme_id)
+        paint_themed_background(self, painter, wallpaper, theme, self._active_dim)
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
         if isinstance(self._preview_dialog, PreviewDialog):
@@ -65,12 +89,52 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central_widget)
 
         root_layout = QVBoxLayout(central_widget)
+        root_layout.setSpacing(10)
+        root_layout.addWidget(self._create_header_panel())
+
         panels_layout = QHBoxLayout()
         panels_layout.addWidget(self._create_left_panel(), stretch=3)
         panels_layout.addWidget(self._create_right_panel(), stretch=2)
 
-        root_layout.addLayout(panels_layout)
-        root_layout.addLayout(self._create_bottom_panel())
+        root_layout.addLayout(panels_layout, stretch=1)
+        root_layout.addWidget(self._create_bottom_panel())
+
+    def _create_header_panel(self) -> QFrame:
+        header = QFrame()
+        header.setObjectName("headerCard")
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(14, 10, 14, 10)
+
+        title_label = QLabel(APP_TITLE)
+        title_label.setObjectName("appTitle")
+
+        version_badge = QLabel("v1.0.0")
+        version_badge.setObjectName("versionBadge")
+
+        layout.addWidget(title_label)
+        layout.addWidget(version_badge)
+        layout.addStretch(1)
+
+        theme_label = QLabel("Тема:")
+        theme_label.setObjectName("mutedLabel")
+        layout.addWidget(theme_label)
+
+        self._theme_combo = QComboBox()
+        self._theme_combo.setMinimumWidth(165)
+        for theme_id, spec in THEMES.items():
+            self._theme_combo.addItem(spec.name, theme_id)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_selected)
+        layout.addWidget(self._theme_combo)
+
+        self._settings_btn = QPushButton("Настройки")
+        self._settings_btn.clicked.connect(self._on_open_settings)
+        layout.addWidget(self._settings_btn)
+
+        self._about_btn = QPushButton("О программе")
+        self._about_btn.clicked.connect(self._on_open_about)
+        layout.addWidget(self._about_btn)
+
+        return header
 
     def _create_left_panel(self) -> QGroupBox:
         group = QGroupBox("Очередь изображений (перетащите файлы или двойной клик для превью)")
@@ -112,10 +176,10 @@ class MainWindow(QMainWindow):
         quality_layout = QHBoxLayout()
         self._quality_slider = QSlider(Qt.Orientation.Horizontal)
         self._quality_slider.setRange(MIN_QUALITY, MAX_QUALITY)
-        self._quality_slider.setValue(DEFAULT_QUALITY)
+        self._quality_slider.setValue(self._settings.default_quality)
 
-        self._quality_label = QLabel(f"{DEFAULT_QUALITY}%")
-        self._quality_label.setMinimumWidth(36)
+        self._quality_label = QLabel(f"{self._settings.default_quality}%")
+        self._quality_label.setMinimumWidth(38)
         self._quality_slider.valueChanged.connect(self._on_quality_slider_changed)
 
         quality_layout.addWidget(self._quality_slider)
@@ -137,7 +201,7 @@ class MainWindow(QMainWindow):
         layout.addRow(width_layout)
 
         self._exif_check = QCheckBox("Очистить EXIF-метаданные")
-        self._exif_check.setChecked(True)
+        self._exif_check.setChecked(self._settings.strip_exif)
         self._exif_check.toggled.connect(self._notify_preview_config_changed)
         layout.addRow(self._exif_check)
 
@@ -152,7 +216,7 @@ class MainWindow(QMainWindow):
         output_layout = QHBoxLayout()
         self._output_label = QLineEdit()
         self._output_label.setReadOnly(True)
-        self._output_label.setPlaceholderText("Папка output рядом с файлами")
+        self._output_label.setPlaceholderText("Выберите папку сохранения...")
 
         self._output_btn = QPushButton("Обзор...")
         self._output_btn.clicked.connect(self._on_select_output_dir)
@@ -163,8 +227,11 @@ class MainWindow(QMainWindow):
 
         return group
 
-    def _create_bottom_panel(self) -> QVBoxLayout:
-        layout = QVBoxLayout()
+    def _create_bottom_panel(self) -> QFrame:
+        bottom_card = QFrame()
+        bottom_card.setObjectName("glassCard")
+        layout = QVBoxLayout(bottom_card)
+        layout.setContentsMargins(12, 10, 12, 10)
 
         self._progress_bar = QProgressBar()
         self._progress_bar.setValue(0)
@@ -173,6 +240,7 @@ class MainWindow(QMainWindow):
         controls_layout = QHBoxLayout()
         self._status_label = QLabel("Готово к работе (перетащите файлы или дважды кликните для превью)")
         self._convert_btn = QPushButton("Конвертировать")
+        self._convert_btn.setObjectName("primaryBtn")
         self._convert_btn.setMinimumHeight(36)
         self._convert_btn.clicked.connect(self._on_convert_clicked)
 
@@ -180,7 +248,125 @@ class MainWindow(QMainWindow):
         controls_layout.addWidget(self._convert_btn)
         layout.addLayout(controls_layout)
 
-        return layout
+        return bottom_card
+
+    def _ensure_initial_output_dir(self) -> None:
+        if isinstance(self._output_dir, Path):
+            self._output_dir.mkdir(parents=True, exist_ok=True)
+            return
+
+        QMessageBox.information(
+            self,
+            APP_TITLE,
+            "Добро пожаловать в PixPress!\n\n"
+            "Перед началом работы выберите папку, куда будут сохраняться готовые изображения. "
+            "Выбор запомнится автоматически и его всегда можно будет изменить.",
+        )
+
+        selected_folder = QFileDialog.getExistingDirectory(
+            self,
+            "Выберите папку для сохранения готовых изображений",
+            str(Path.home()),
+        )
+
+        if not selected_folder:
+            QMessageBox.warning(
+                self,
+                APP_TITLE,
+                "Для работы программы необходимо указать папку для сохранения изображений.",
+            )
+            selected_folder = QFileDialog.getExistingDirectory(
+                self,
+                "Выберите папку для сохранения готовых изображений",
+                str(Path.home()),
+            )
+
+        chosen_path = (
+            Path(selected_folder)
+            if selected_folder
+            else Path.home() / "PixPress_Output"
+        )
+        chosen_path.mkdir(parents=True, exist_ok=True)
+        self._save_output_dir(chosen_path)
+
+    def _save_output_dir(self, folder_path: Path) -> None:
+        self._output_dir = folder_path
+        self._output_label.setText(str(folder_path))
+        updated = AppSettings(
+            theme_id=self._settings.theme_id,
+            wallpaper_dim=self._settings.wallpaper_dim,
+            output_dir=folder_path,
+            default_format=self._settings.default_format,
+            default_quality=self._settings.default_quality,
+            strip_exif=self._settings.strip_exif,
+            filename_suffix=self._settings.filename_suffix,
+            open_folder_after=self._settings.open_folder_after,
+            clear_queue_after=self._settings.clear_queue_after,
+        )
+        self._settings = updated
+        self._settings_manager.save(updated)
+
+    def _apply_settings_to_ui(self, settings: AppSettings) -> None:
+        self._settings = settings
+        theme_idx = self._theme_combo.findData(settings.theme_id)
+        if theme_idx >= 0:
+            self._theme_combo.blockSignals(True)
+            self._theme_combo.setCurrentIndex(theme_idx)
+            self._theme_combo.blockSignals(False)
+
+        fmt_idx = self._format_combo.findData(settings.default_format)
+        if fmt_idx >= 0:
+            self._format_combo.setCurrentIndex(fmt_idx)
+
+        self._quality_slider.setValue(settings.default_quality)
+        self._quality_label.setText(f"{settings.default_quality}%")
+        self._exif_check.setChecked(settings.strip_exif)
+
+        if isinstance(settings.output_dir, Path):
+            self._output_dir = settings.output_dir
+            self._output_label.setText(str(settings.output_dir))
+
+    def _apply_appearance(self, theme_id: str, wallpaper_dim: int) -> None:
+        self._active_theme_id = theme_id
+        self._active_dim = wallpaper_dim
+        theme = self._theme_manager.get_theme(theme_id)
+        self.setStyleSheet(self._theme_manager.build_stylesheet(theme))
+        self.update()
+
+        if isinstance(self._preview_dialog, PreviewDialog) and self._preview_dialog.isVisible():
+            self._preview_dialog.apply_appearance(theme_id, wallpaper_dim)
+
+    def _on_theme_selected(self) -> None:
+        theme_id = str(self._theme_combo.currentData())
+        self._apply_appearance(theme_id, self._active_dim)
+        updated = AppSettings(
+            theme_id=theme_id,
+            wallpaper_dim=self._settings.wallpaper_dim,
+            output_dir=self._settings.output_dir,
+            default_format=self._settings.default_format,
+            default_quality=self._settings.default_quality,
+            strip_exif=self._settings.strip_exif,
+            filename_suffix=self._settings.filename_suffix,
+            open_folder_after=self._settings.open_folder_after,
+            clear_queue_after=self._settings.clear_queue_after,
+        )
+        self._settings = updated
+        self._settings_manager.save(updated)
+
+    def _on_open_settings(self) -> None:
+        dialog = SettingsDialog(self._settings_manager, self._theme_manager, self)
+        dialog.live_appearance_changed.connect(self._apply_appearance)
+        dialog.settings_saved.connect(self._on_settings_saved)
+        dialog.exec()
+
+    def _on_settings_saved(self, updated: AppSettings) -> None:
+        self._apply_settings_to_ui(updated)
+        self._apply_appearance(updated.theme_id, updated.wallpaper_dim)
+        self._notify_preview_config_changed()
+
+    def _on_open_about(self) -> None:
+        dialog = AboutDialog(self._settings, self._theme_manager, self)
+        dialog.exec()
 
     def _build_config(self) -> ConversionConfig:
         target_format: ImageFormat = self._format_combo.currentData()
@@ -196,6 +382,7 @@ class MainWindow(QMainWindow):
             max_width=max_width,
             strip_exif=self._exif_check.isChecked(),
             rename_pattern=rename_pattern,
+            filename_suffix=self._settings.filename_suffix,
         )
 
     def _on_quality_slider_changed(self, value: int) -> None:
@@ -240,13 +427,21 @@ class MainWindow(QMainWindow):
             return
 
         if isinstance(self._preview_dialog, PreviewDialog):
+            self._preview_dialog.apply_appearance(self._active_theme_id, self._active_dim)
             self._preview_dialog.set_image(image_path, self._build_config())
             self._preview_dialog.show()
             self._preview_dialog.raise_()
             self._preview_dialog.activateWindow()
             return
 
-        dialog = PreviewDialog(image_path, self._build_config(), self._processor)
+        dialog = PreviewDialog(
+            image_path=image_path,
+            config=self._build_config(),
+            processor=self._processor,
+            theme_manager=self._theme_manager,
+            theme_id=self._active_theme_id,
+            wallpaper_dim=self._active_dim,
+        )
         dialog.config_changed.connect(self._on_preview_config_changed)
         dialog.finished.connect(self._on_preview_closed)
         self._preview_dialog = dialog
@@ -295,12 +490,16 @@ class MainWindow(QMainWindow):
         self._status_label.setText("Очередь очищена")
 
     def _on_select_output_dir(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Выберите папку для сохранения")
+        start_dir = (
+            str(self._output_dir)
+            if isinstance(self._output_dir, Path)
+            else str(Path.home())
+        )
+        folder = QFileDialog.getExistingDirectory(self, "Выберите папку для сохранения", start_dir)
         if not folder:
             return
 
-        self._output_dir = Path(folder)
-        self._output_label.setText(str(self._output_dir))
+        self._save_output_dir(Path(folder))
 
     def _on_convert_clicked(self) -> None:
         if isinstance(self._worker, BatchConversionWorker) and self._worker.isRunning():
@@ -312,6 +511,11 @@ class MainWindow(QMainWindow):
         if not self._files:
             QMessageBox.warning(self, APP_TITLE, "Сначала добавьте хотя бы одно изображение.")
             return
+
+        if not isinstance(self._output_dir, Path):
+            self._ensure_initial_output_dir()
+            if not isinstance(self._output_dir, Path):
+                return
 
         self._set_controls_enabled(False)
         self._convert_btn.setText("Отмена")
@@ -354,10 +558,20 @@ class MainWindow(QMainWindow):
             f"{prefix} Обработано: {len(results)} | Сэкономлено: {saved_kb:.1f} КБ ({ratio:.1f}%)"
         )
 
+        if not was_cancelled and results:
+            if self._settings.clear_queue_after:
+                self._files.clear()
+                self._file_list.clear()
+
+            if self._settings.open_folder_after and isinstance(self._output_dir, Path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._output_dir)))
+
     def _on_worker_thread_finished(self) -> None:
         self._worker = MISSING
 
     def _set_controls_enabled(self, enabled: bool) -> None:
+        self._theme_combo.setEnabled(enabled)
+        self._settings_btn.setEnabled(enabled)
         self._add_btn.setEnabled(enabled)
         self._preview_btn.setEnabled(enabled)
         self._clear_btn.setEnabled(enabled)
