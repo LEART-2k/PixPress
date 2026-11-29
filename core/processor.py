@@ -5,8 +5,7 @@ import core.protocols as proto
 from core.models import ConversionConfig, ConversionResult, ImageFormat
 from statuses import MISSING
 
-SUPPORTED_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp",
-                                  ".tiff"})
+SUPPORTED_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"})
 DEFAULT_BACKGROUND_COLOR = (255, 255, 255)
 PNG_COMPRESSION_LEVEL = 6
 
@@ -57,8 +56,8 @@ class PillowImageProcessor(proto.ImageProcessor):
         return image.resize((max_width, new_height), Image.Resampling.LANCZOS)
 
     def _normalize_mode(self, image: Image.Image, target_format: ImageFormat) -> Image.Image:
-        if target_format is ImageFormat.JPEG:
-            if image.mode in ("RGBA", "LA", "P"):
+        if target_format == ImageFormat.JPEG:
+            if image.mode in ("RGBA", "LA", "PA", "P", "RGBa"):
                 rgba_image = image.convert("RGBA")
                 background = Image.new("RGBA", rgba_image.size, (*self._background_color, 255))
                 composited = Image.alpha_composite(background, rgba_image)
@@ -67,8 +66,11 @@ class PillowImageProcessor(proto.ImageProcessor):
                 return image.convert("RGB")
             return image
 
-        if image.mode == "P":
+        if image.mode in ("P", "PA", "LA", "RGBa"):
             return image.convert("RGBA")
+
+        if image.mode not in ("RGB", "RGBA", "L"):
+            return image.convert("RGB")
 
         return image
 
@@ -96,16 +98,16 @@ class PillowImageProcessor(proto.ImageProcessor):
                     exif_bytes: bytes | None) -> None:
         save_kwargs: dict[str, object] = {}
 
-        if not config.strip_exif and exif_bytes is not None:
+        if not config.strip_exif and isinstance(exif_bytes, bytes) and exif_bytes.startswith(b"Exif"):
             save_kwargs["exif"] = exif_bytes
 
-        if config.target_format is ImageFormat.WEBP:
+        if config.target_format == ImageFormat.WEBP:
             save_kwargs["quality"] = config.quality
             save_kwargs["method"] = 4
-        elif config.target_format is ImageFormat.JPEG:
+        elif config.target_format == ImageFormat.JPEG:
             save_kwargs["quality"] = config.quality
             save_kwargs["optimize"] = True
-        elif config.target_format is ImageFormat.PNG:
+        elif config.target_format == ImageFormat.PNG:
             save_kwargs["optimize"] = True
             save_kwargs["compress_level"] = PNG_COMPRESSION_LEVEL
 

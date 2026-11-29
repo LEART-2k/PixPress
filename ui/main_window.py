@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -10,7 +11,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -22,13 +22,15 @@ from PyQt6.QtWidgets import (
 )
 
 import core.protocols as proto
-from core.models import ConversionConfig, DEFAULT_QUALITY, ImageFormat
+from core.models import ConversionConfig, ConversionResult, DEFAULT_QUALITY, ImageFormat
 from core.processor import SUPPORTED_EXTENSIONS
 from statuses import MISSING, Status
+from ui.drop_zone import DropListWidget
+from ui.worker import BatchConversionWorker
 
 APP_TITLE = "PixPress"
-WINDOW_WIDTH = 880
-WINDOW_HEIGHT = 560
+WINDOW_WIDTH = 900
+WINDOW_HEIGHT = 580
 MIN_QUALITY = 1
 MAX_QUALITY = 100
 DEFAULT_MAX_WIDTH = 1920
@@ -40,10 +42,17 @@ class MainWindow(QMainWindow):
         self._processor = processor
         self._files: list[Path] = []
         self._output_dir: Path | Status = MISSING
+        self._worker: BatchConversionWorker | Status = MISSING
 
         self.setWindowTitle(APP_TITLE)
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self._setup_ui()
+
+    def closeEvent(self, event: QCloseEvent | None) -> None:
+        if isinstance(self._worker, BatchConversionWorker) and self._worker.isRunning():
+            self._worker.cancel()
+            self._worker.wait()
+        super().closeEvent(event)
 
     def _setup_ui(self) -> None:
         central_widget = QWidget(self)
@@ -58,10 +67,12 @@ class MainWindow(QMainWindow):
         root_layout.addLayout(self._create_bottom_panel())
 
     def _create_left_panel(self) -> QGroupBox:
-        group = QGroupBox("Очередь изображений")
+        group = QGroupBox("Очередь изображений (перетащите файлы или папки сюда)")
         layout = QVBoxLayout(group)
 
-        self._file_list = QListWidget()
+        self._file_list = DropListWidget()
+        self._file_list.files_dropped.connect(self._append_files)
+        self._file_list.remove_requested.connect(self._remove_files)
         layout.addWidget(self._file_list)
 
         buttons_layout = QHBoxLayout()
@@ -148,10 +159,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._progress_bar)
 
         controls_layout = QHBoxLayout()
-        self._status_label = QLabel("Готово к работе")
+        self._status_label = QLabel("Готово к работе (можно перетащить файлы или папки)")
         self._convert_btn = QPushButton("Конвертировать")
         self._convert_btn.setMinimumHeight(36)
-        self._convert_btn.clicked.connect(self._on_convert)
+        self._convert_btn.clicked.connect(self._on_convert_clicked)
 
         controls_layout.addWidget(self._status_label, stretch=1)
         controls_layout.addWidget(self._convert_btn)
@@ -175,24 +186,38 @@ class MainWindow(QMainWindow):
             rename_pattern=rename_pattern,
         )
 
+    def _append_files(self, paths: list[Path]) -> None:
+        added_count = 0
+        for path in paths:
+            if path not in self._files:
+                self._files.append(path)
+                self._file_list.addItem(str(path))
+                added_count += 1
+
+        if added_count > 0:
+            self._status_label.setText(f"Файлов в очереди: {len(self._files)}")
+
+    def _remove_files(self, paths_to_remove: list[Path]) -> None:
+        remove_set = set(paths_to_remove)
+        self._files = [path for path in self._files if path not in remove_set]
+        self._file_list.clear()
+        for path in self._files:
+            self._file_list.addItem(str(path))
+
+        self._status_label.setText(f"Файлов в очереди: {len(self._files)}")
+
     def _on_add_files(self) -> None:
         extensions_mask = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
-        paths, _ = QFileDialog.getOpenFileNames(
+        raw_paths, _ = QFileDialog.getOpenFileNames(
             self,
             "Выберите изображения",
             "",
             f"Изображения ({extensions_mask})",
         )
-        if not paths:
+        if not raw_paths:
             return
 
-        for raw_path in paths:
-            path = Path(raw_path)
-            if path not in self._files:
-                self._files.append(path)
-                self._file_list.addItem(str(path))
-
-        self._status_label.setText(f"Файлов в очереди: {len(self._files)}")
+        self._append_files([Path(p) for p in raw_paths])
 
     def _on_clear_files(self) -> None:
         self._files.clear()
@@ -208,32 +233,69 @@ class MainWindow(QMainWindow):
         self._output_dir = Path(folder)
         self._output_label.setText(str(self._output_dir))
 
-    def _on_convert(self) -> None:
+    def _on_convert_clicked(self) -> None:
+        if isinstance(self._worker, BatchConversionWorker) and self._worker.isRunning():
+            self._worker.cancel()
+            self._convert_btn.setEnabled(False)
+            self._status_label.setText("Отмена операции...")
+            return
+
         if not self._files:
             QMessageBox.warning(self, APP_TITLE, "Сначала добавьте хотя бы одно изображение.")
             return
 
-        config = self._build_config()
-        total = len(self._files)
-        self._progress_bar.setMaximum(total)
+        self._set_controls_enabled(False)
+        self._convert_btn.setText("Отмена")
+        self._progress_bar.setMaximum(len(self._files))
         self._progress_bar.setValue(0)
 
-        total_original = 0
-        total_converted = 0
+        worker = BatchConversionWorker(
+            files=self._files,
+            output_dir=self._output_dir,
+            config=self._build_config(),
+            processor=self._processor,
+        )
+        worker.progress_changed.connect(self._on_progress_changed)
+        worker.conversion_finished.connect(self._on_conversion_finished)
+        worker.error_occurred.connect(self._on_worker_error)
+        worker.finished.connect(self._on_worker_thread_finished)
+        worker.finished.connect(worker.deleteLater)
+        self._worker = worker
+        worker.start()
 
-        for index, source_path in enumerate(self._files, start=1):
-            target_dir = (
-                source_path.parent / "output"
-                if self._output_dir is MISSING
-                else Path(self._output_dir)
-            )
-            result = self._processor.process(source_path, target_dir, config, index)
-            total_original += result.original_size
-            total_converted += result.converted_size
-            self._progress_bar.setValue(index)
+    def _on_progress_changed(self, current: int, total: int, filename: str) -> None:
+        self._progress_bar.setValue(current)
+        self._status_label.setText(f"Обработка ({current}/{total}): {filename}")
 
+    def _on_worker_error(self, message: str) -> None:
+        QMessageBox.warning(self, APP_TITLE, message)
+
+    def _on_conversion_finished(self, results: list[ConversionResult], was_cancelled: bool) -> None:
+        self._set_controls_enabled(True)
+        self._convert_btn.setEnabled(True)
+        self._convert_btn.setText("Конвертировать")
+
+        total_original = sum(r.original_size for r in results)
+        total_converted = sum(r.converted_size for r in results)
         saved_kb = (total_original - total_converted) / 1024
         ratio = (1 - total_converted / total_original) * 100 if total_original > 0 else 0.0
+
+        prefix = "Остановлено." if was_cancelled else "Готово!"
         self._status_label.setText(
-            f"Готово! Обработано: {total} | Сэкономлено: {saved_kb:.1f} КБ ({ratio:.1f}%)"
+            f"{prefix} Обработано: {len(results)} | Сэкономлено: {saved_kb:.1f} КБ ({ratio:.1f}%)"
         )
+
+    def _on_worker_thread_finished(self) -> None:
+        self._worker = MISSING
+
+    def _set_controls_enabled(self, enabled: bool) -> None:
+        self._add_btn.setEnabled(enabled)
+        self._clear_btn.setEnabled(enabled)
+        self._format_combo.setEnabled(enabled)
+        self._quality_slider.setEnabled(enabled)
+        self._resize_check.setEnabled(enabled)
+        self._width_spin.setEnabled(enabled and self._resize_check.isChecked())
+        self._exif_check.setEnabled(enabled)
+        self._rename_check.setEnabled(enabled)
+        self._rename_edit.setEnabled(enabled and self._rename_check.isChecked())
+        self._output_btn.setEnabled(enabled)
