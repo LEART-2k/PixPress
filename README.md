@@ -23,8 +23,36 @@
 **PixPress** is an offline desktop utility designed for quick batch compression, resizing, and format conversion of images without uploading files to third-party web services. Built with a clean modular architecture separating the `Pillow` processing core from the `PyQt6` graphical interface.
 
 ### Screenshots
-<!-- Drag and drop your screenshots here in the GitHub web editor -->
-*Main window & Before/After split preview screenshots coming soon.*
+
+<p align="center">
+  <img width="860" alt="PixPress — Main Window (Nordic Frost)" src="https://github.com/user-attachments/assets/58375933-a28b-45c6-bdda-d7868c40ae63" />
+  <br>
+  <em>Main Window — Nordic Frost (Default Theme)</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Cyberpunk 2077 Theme" src="https://github.com/user-attachments/assets/b14df628-7785-408a-bd4b-d64b90b1ca36" />
+  <br>
+  <em>Cyberpunk 2077 Theme with Custom Wallpaper</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Vice Sunset (GTA 6) Theme" src="https://github.com/user-attachments/assets/37ead8a0-967a-463c-b3a0-2c04b069e7a6" />
+  <br>
+  <em>Vice Sunset (GTA 6) Theme</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Interactive Before / After Split Preview" src="https://github.com/user-attachments/assets/9eedb1b9-60bf-4615-8c0f-6cfaa21d5628" />
+  <br>
+  <em>Interactive Before / After Split Preview with Live Compression Metrics</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Settings Dialog" src="https://github.com/user-attachments/assets/347c2c57-93be-46e9-b4d8-adfd6cac4553" />
+  <br>
+  <em>Settings — Themes, Wallpaper Dimming, Default Format & Output Preferences</em>
+</p>
 
 ### Key Features
 * **Multi-Format Conversion:** Convert images between **WebP**, **JPEG**, and **PNG** with adjustable compression quality (`1–100%`).
@@ -95,8 +123,36 @@ PixPress/
 **PixPress** — автономная десктопная утилита для быстрого пакетного сжатия, изменения размера и конвертации изображений без загрузки файлов на сторонние сайты. Проект построен на модульной архитектуре с чётким разделением ядра обработки (`Pillow`) и графического интерфейса (`PyQt6`).
 
 ### Скриншоты
-<!-- Перетащите скриншоты сюда в веб-редакторе GitHub -->
-*Скриншоты главного окна и шторки «До / После» будут добавлены здесь.*
+
+<p align="center">
+  <img width="860" alt="PixPress — Главное окно (Nordic Frost)" src="https://github.com/user-attachments/assets/58375933-a28b-45c6-bdda-d7868c40ae63" />
+  <br>
+  <em>Главное окно — тема Nordic Frost (по умолчанию)</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Тема Cyberpunk 2077" src="https://github.com/user-attachments/assets/b14df628-7785-408a-bd4b-d64b90b1ca36" />
+  <br>
+  <em>Тема Cyberpunk 2077 с фоновыми обоями</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Тема Vice Sunset (GTA 6)" src="https://github.com/user-attachments/assets/37ead8a0-967a-463c-b3a0-2c04b069e7a6" />
+  <br>
+  <em>Тема Vice Sunset (GTA 6)</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Интерактивный предпросмотр До / После" src="https://github.com/user-attachments/assets/9eedb1b9-60bf-4615-8c0f-6cfaa21d5628" />
+  <br>
+  <em>Интерактивный предпросмотр «До / После» со шторкой и расчётом сжатия</em>
+</p>
+
+<p align="center">
+  <img width="860" alt="PixPress — Окно настроек" src="https://github.com/user-attachments/assets/347c2c57-93be-46e9-b4d8-adfd6cac4553" />
+  <br>
+  <em>Настройки — выбор тем, затемнение обоев, параметры формата и папки сохранения</em>
+</p>
 
 ### Основные возможности
 * **Конвертация форматов:** перевод изображений в **WebP**, **JPEG** и **PNG** с гибкой настройкой качества сжатия (`1–100%`).
