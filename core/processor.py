@@ -1,8 +1,9 @@
+from io import BytesIO
 from pathlib import Path
 from PIL import Image, ImageOps
 from attrs import frozen
 import core.protocols as proto
-from core.models import ConversionConfig, ConversionResult, ImageFormat
+from core.models import ConversionConfig, ConversionResult, ImageFormat, PreviewResult
 from statuses import MISSING
 
 SUPPORTED_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"})
@@ -28,13 +29,48 @@ class PillowImageProcessor(proto.ImageProcessor):
 
         with Image.open(source_path) as raw_image:
             exif_bytes = raw_image.info.get("exif")
-            image = self._prepare_orientation(raw_image)
-            image = self._resize_if_needed(image, config)
-            image = self._normalize_mode(image, config.target_format)
-            self._save_image(image, output_path, config, exif_bytes)
+            oriented = self._prepare_orientation(raw_image)
+            processed = self._process_pil_image(oriented, config)
+            self._save_image(processed, output_path, config, exif_bytes)
 
         converted_size = output_path.stat().st_size
         return ConversionResult(source_path, output_path, original_size, converted_size)
+
+    def render_preview(self,
+                       source_path: Path,
+                       config: ConversionConfig) -> PreviewResult:
+        if not source_path.exists():
+            raise FileNotFoundError(f"File not found: {source_path}")
+
+        original_size = source_path.stat().st_size
+
+        with Image.open(source_path) as raw_image:
+            exif_bytes = raw_image.info.get("exif")
+            oriented = self._prepare_orientation(raw_image)
+            original_dimensions = oriented.size
+
+            original_buffer = BytesIO()
+            oriented.save(original_buffer, format="PNG", compress_level=1)
+
+            processed = self._process_pil_image(oriented, config)
+            converted_dimensions = processed.size
+
+            converted_buffer = BytesIO()
+            self._save_image(processed, converted_buffer, config, exif_bytes)
+
+        converted_bytes = converted_buffer.getvalue()
+        return PreviewResult(
+            original_preview_bytes=original_buffer.getvalue(),
+            converted_bytes=converted_bytes,
+            original_size=original_size,
+            converted_size=len(converted_bytes),
+            original_dimensions=original_dimensions,
+            converted_dimensions=converted_dimensions,
+        )
+
+    def _process_pil_image(self, oriented_image: Image.Image, config: ConversionConfig) -> Image.Image:
+        resized = self._resize_if_needed(oriented_image, config)
+        return self._normalize_mode(resized, config.target_format)
 
     @staticmethod
     def _prepare_orientation(image: Image.Image) -> Image.Image:
@@ -93,7 +129,7 @@ class PillowImageProcessor(proto.ImageProcessor):
 
     @staticmethod
     def _save_image(image: Image.Image,
-                    output_path: Path,
+                    output: Path | BytesIO,
                     config: ConversionConfig,
                     exif_bytes: bytes | None) -> None:
         save_kwargs: dict[str, object] = {}
@@ -111,4 +147,4 @@ class PillowImageProcessor(proto.ImageProcessor):
             save_kwargs["optimize"] = True
             save_kwargs["compress_level"] = PNG_COMPRESSION_LEVEL
 
-        image.save(output_path, format=config.target_format.value, **save_kwargs)
+        image.save(output, format=config.target_format.value, **save_kwargs)

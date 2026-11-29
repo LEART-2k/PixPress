@@ -7,6 +7,7 @@ from statuses import Status, MISSING
 
 DEFAULT_QUALITY = 85
 
+
 class ImageFormat(Enum):
     WEBP = "WEBP"
     JPEG = "JPEG"
@@ -51,7 +52,7 @@ class ConversionConfig:
         return self._rename_pattern
 
 
-@frozen()
+@frozen
 class ConversionResult:
     _source_path: Path
     _output_path: Path
@@ -73,6 +74,50 @@ class ConversionResult:
     @property
     def converted_size(self) -> int:
         return self._converted_size
+
+    @property
+    def saved_bytes(self) -> int:
+        return self._original_size - self._converted_size
+
+    @property
+    def compression_ratio(self) -> float:
+        if self._original_size <= 0:
+            return 0.0
+        return (1 - self._converted_size / self._original_size) * 100
+
+
+@frozen
+class PreviewResult:
+    _original_preview_bytes: bytes
+    _converted_bytes: bytes
+    _original_size: int
+    _converted_size: int
+    _original_dimensions: tuple[int, int]
+    _converted_dimensions: tuple[int, int]
+
+    @property
+    def original_preview_bytes(self) -> bytes:
+        return self._original_preview_bytes
+
+    @property
+    def converted_bytes(self) -> bytes:
+        return self._converted_bytes
+
+    @property
+    def original_size(self) -> int:
+        return self._original_size
+
+    @property
+    def converted_size(self) -> int:
+        return self._converted_size
+
+    @property
+    def original_dimensions(self) -> tuple[int, int]:
+        return self._original_dimensions
+
+    @property
+    def converted_dimensions(self) -> tuple[int, int]:
+        return self._converted_dimensions
 
     @property
     def saved_bytes(self) -> int:

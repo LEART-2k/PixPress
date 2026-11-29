@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -26,6 +27,7 @@ from core.models import ConversionConfig, ConversionResult, DEFAULT_QUALITY, Ima
 from core.processor import SUPPORTED_EXTENSIONS
 from statuses import MISSING, Status
 from ui.drop_zone import DropListWidget
+from ui.preview_dialog import PreviewDialog
 from ui.worker import BatchConversionWorker
 
 APP_TITLE = "PixPress"
@@ -43,12 +45,16 @@ class MainWindow(QMainWindow):
         self._files: list[Path] = []
         self._output_dir: Path | Status = MISSING
         self._worker: BatchConversionWorker | Status = MISSING
+        self._preview_dialog: PreviewDialog | Status = MISSING
 
         self.setWindowTitle(APP_TITLE)
         self.resize(WINDOW_WIDTH, WINDOW_HEIGHT)
         self._setup_ui()
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
+        if isinstance(self._preview_dialog, PreviewDialog):
+            self._preview_dialog.close()
+
         if isinstance(self._worker, BatchConversionWorker) and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait()
@@ -67,22 +73,27 @@ class MainWindow(QMainWindow):
         root_layout.addLayout(self._create_bottom_panel())
 
     def _create_left_panel(self) -> QGroupBox:
-        group = QGroupBox("Очередь изображений (перетащите файлы или папки сюда)")
+        group = QGroupBox("Очередь изображений (перетащите файлы или двойной клик для превью)")
         layout = QVBoxLayout(group)
 
         self._file_list = DropListWidget()
         self._file_list.files_dropped.connect(self._append_files)
         self._file_list.remove_requested.connect(self._remove_files)
+        self._file_list.itemDoubleClicked.connect(self._on_item_double_clicked)
         layout.addWidget(self._file_list)
 
         buttons_layout = QHBoxLayout()
         self._add_btn = QPushButton("Добавить файлы...")
         self._add_btn.clicked.connect(self._on_add_files)
 
+        self._preview_btn = QPushButton("Предпросмотр")
+        self._preview_btn.clicked.connect(self._on_open_preview)
+
         self._clear_btn = QPushButton("Очистить")
         self._clear_btn.clicked.connect(self._on_clear_files)
 
         buttons_layout.addWidget(self._add_btn)
+        buttons_layout.addWidget(self._preview_btn)
         buttons_layout.addWidget(self._clear_btn)
         layout.addLayout(buttons_layout)
 
@@ -95,6 +106,7 @@ class MainWindow(QMainWindow):
         self._format_combo = QComboBox()
         for fmt in ImageFormat:
             self._format_combo.addItem(fmt.value, fmt)
+        self._format_combo.currentIndexChanged.connect(self._notify_preview_config_changed)
         layout.addRow("Формат:", self._format_combo)
 
         quality_layout = QHBoxLayout()
@@ -104,9 +116,7 @@ class MainWindow(QMainWindow):
 
         self._quality_label = QLabel(f"{DEFAULT_QUALITY}%")
         self._quality_label.setMinimumWidth(36)
-        self._quality_slider.valueChanged.connect(
-            lambda value: self._quality_label.setText(f"{value}%")
-        )
+        self._quality_slider.valueChanged.connect(self._on_quality_slider_changed)
 
         quality_layout.addWidget(self._quality_slider)
         quality_layout.addWidget(self._quality_label)
@@ -119,7 +129,8 @@ class MainWindow(QMainWindow):
         self._width_spin.setValue(DEFAULT_MAX_WIDTH)
         self._width_spin.setSuffix(" px")
         self._width_spin.setEnabled(False)
-        self._resize_check.toggled.connect(self._width_spin.setEnabled)
+        self._resize_check.toggled.connect(self._on_resize_toggled)
+        self._width_spin.valueChanged.connect(self._notify_preview_config_changed)
 
         width_layout.addWidget(self._resize_check)
         width_layout.addWidget(self._width_spin)
@@ -127,6 +138,7 @@ class MainWindow(QMainWindow):
 
         self._exif_check = QCheckBox("Очистить EXIF-метаданные")
         self._exif_check.setChecked(True)
+        self._exif_check.toggled.connect(self._notify_preview_config_changed)
         layout.addRow(self._exif_check)
 
         self._rename_check = QCheckBox("Переименовать по шаблону:")
@@ -159,7 +171,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._progress_bar)
 
         controls_layout = QHBoxLayout()
-        self._status_label = QLabel("Готово к работе (можно перетащить файлы или папки)")
+        self._status_label = QLabel("Готово к работе (перетащите файлы или дважды кликните для превью)")
         self._convert_btn = QPushButton("Конвертировать")
         self._convert_btn.setMinimumHeight(36)
         self._convert_btn.clicked.connect(self._on_convert_clicked)
@@ -185,6 +197,63 @@ class MainWindow(QMainWindow):
             strip_exif=self._exif_check.isChecked(),
             rename_pattern=rename_pattern,
         )
+
+    def _on_quality_slider_changed(self, value: int) -> None:
+        self._quality_label.setText(f"{value}%")
+        self._notify_preview_config_changed()
+
+    def _on_resize_toggled(self, checked: bool) -> None:
+        self._width_spin.setEnabled(checked)
+        self._notify_preview_config_changed()
+
+    def _notify_preview_config_changed(self) -> None:
+        if isinstance(self._preview_dialog, PreviewDialog) and self._preview_dialog.isVisible():
+            self._preview_dialog.update_config(self._build_config())
+
+    def _on_preview_config_changed(self, config: ConversionConfig) -> None:
+        index = self._format_combo.findData(config.target_format)
+        if index >= 0:
+            self._format_combo.blockSignals(True)
+            self._format_combo.setCurrentIndex(index)
+            self._format_combo.blockSignals(False)
+
+        self._quality_slider.blockSignals(True)
+        self._quality_slider.setValue(config.quality)
+        self._quality_slider.blockSignals(False)
+        self._quality_label.setText(f"{config.quality}%")
+
+    def _on_item_double_clicked(self, item: QListWidgetItem) -> None:
+        self._open_preview_for(Path(item.text()))
+
+    def _on_open_preview(self) -> None:
+        if not self._files:
+            QMessageBox.information(self, APP_TITLE, "Добавьте изображение в очередь для предпросмотра.")
+            return
+
+        selected = self._file_list.currentItem()
+        target_path = Path(selected.text()) if selected is not None else self._files[0]
+        self._open_preview_for(target_path)
+
+    def _open_preview_for(self, image_path: Path) -> None:
+        if not image_path.exists():
+            QMessageBox.warning(self, APP_TITLE, f"Файл не найден: {image_path}")
+            return
+
+        if isinstance(self._preview_dialog, PreviewDialog):
+            self._preview_dialog.set_image(image_path, self._build_config())
+            self._preview_dialog.show()
+            self._preview_dialog.raise_()
+            self._preview_dialog.activateWindow()
+            return
+
+        dialog = PreviewDialog(image_path, self._build_config(), self._processor)
+        dialog.config_changed.connect(self._on_preview_config_changed)
+        dialog.finished.connect(self._on_preview_closed)
+        self._preview_dialog = dialog
+        dialog.show()
+
+    def _on_preview_closed(self) -> None:
+        self._preview_dialog = MISSING
 
     def _append_files(self, paths: list[Path]) -> None:
         added_count = 0
@@ -290,6 +359,7 @@ class MainWindow(QMainWindow):
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         self._add_btn.setEnabled(enabled)
+        self._preview_btn.setEnabled(enabled)
         self._clear_btn.setEnabled(enabled)
         self._format_combo.setEnabled(enabled)
         self._quality_slider.setEnabled(enabled)
